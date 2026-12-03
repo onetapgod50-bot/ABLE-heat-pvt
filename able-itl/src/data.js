@@ -1,6 +1,8 @@
 export const COMPANY = {
-  name: 'Able International Testing Laboratory',
-  short: 'Able ITL',
+  name: 'ABLE International Testing Laboratory',
+  short: 'ABLE ITL',
+  tagline: 'Testing · Research · Performance',
+  parent: 'A Unit of Able Heat Engineering India Pvt. Ltd.',
   web: 'www.able-itl.com',
   email: 'info@able-itl.com',
   address: 'Porur, Chennai – 600116, Tamil Nadu, India',
@@ -10,7 +12,7 @@ export const COMPANY = {
 export const NAV = [
   { id: 'home', label: 'Home' },
   { id: 'about', label: 'About' },
-  { id: 'services', label: 'Testing Services' },
+  { id: 'services', label: 'Services' },
   { id: 'standards', label: 'Standards' },
   { id: 'industries', label: 'Industries' },
   { id: 'faq', label: 'FAQ' },
@@ -94,3 +96,22 @@ export const FAQS = [
   { q: 'How long does a test take?', a: 'It depends on the standard, the number of cycles required and the product. Endurance tests run for many cycles, so we confirm the expected duration in your quotation.' },
   { q: 'Can I get a quotation?', a: 'Yes. Use the enquiry form on the Contact page and include your product type and required standard. We will reply by email.' },
 ];
+
+export const ENQUIRY_SCHEMA = {
+  emailPattern: /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/,
+  limits: {
+    nameMin: 1,
+    nameMax: 120,
+    companyMax: 160,
+    emailMin: 5,
+    emailMax: 160,
+    phoneMax: 40,
+    productMin: 1,
+    productMax: 160,
+    standardMax: 60,
+    messageMin: 1,
+    messageMax: 2000,
+  },
+  statuses: ['new', 'quoted', 'closed'],
+};
+

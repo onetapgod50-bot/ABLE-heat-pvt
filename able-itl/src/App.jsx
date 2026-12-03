@@ -1,7 +1,94 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { COMPANY, NAV, SERVICES, STANDARDS, INDUSTRIES, PROCESS, FAQS } from './data.js';
+import React, { Component, useEffect, useMemo, useRef, useState } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDocFromServer,
+  getFirestore,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { COMPANY, ENQUIRY_SCHEMA, NAV, SERVICES, STANDARDS, INDUSTRIES, PROCESS, FAQS } from './data.js';
 
-/* ---------- routing (hash based, works anywhere) ---------- */
+/* ---------- 1. Firebase & Enquiry Database Process ---------- */
+const firebaseApp = initializeApp(firebaseConfig);
+const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+const auth = getAuth(firebaseApp);
+const googleProvider = new GoogleAuthProvider();
+const ADMIN_EMAIL = 'onetapgod50@gmail.com';
+const ENQUIRIES_COLLECTION = 'enquiries';
+
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+};
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo: (auth.currentUser?.providerData || []).map((p) => ({
+        providerId: p.providerId,
+        email: p.email,
+      })),
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+testConnection();
+
+class ErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="wrap section">
+          <div className="notice fail" role="alert">
+            Something went wrong while communicating with the database. Please refresh the page and try again.
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+/* ---------- 2. Routing (hash based, works anywhere) ---------- */
 const PAGES = NAV.map((n) => n.id);
 function useRoute() {
   const read = () => {
@@ -21,13 +108,13 @@ const Link = ({ to, className, children, ...rest }) => (
 );
 
 const META = {
-  home: ['Able International Testing Laboratory | Endurance Testing, Chennai', 'Endurance testing laboratory in Porur, Chennai. Cyclic, mechanical and robotic-assisted testing of door and window hardware.'],
-  about: ['About Able ITL | Endurance Testing Laboratory', 'Learn about Able International Testing Laboratory, its mission, founder Raja Prakash and sister company Able Heat Engineering.'],
-  services: ['Testing Services | Able ITL', 'Cyclic endurance, mechanical durability, operational performance, robotic-assisted testing and performance evaluation.'],
-  standards: ['Testing Standards | Able ITL', 'Search the standards Able ITL tests to, including BS EN 13126, BS EN 1191, ISO 9379 and AS/NZS 4420.1.'],
-  industries: ['Industries and Applications | Able ITL', 'Endurance testing for window and door hardware, hinges, handles, locking systems and stays.'],
-  faq: ['FAQ | Able ITL', 'Answers about endurance testing, robotic-assisted testing, standards, sample submission and testing duration.'],
-  contact: ['Contact and Enquiry | Able ITL', 'Contact Able ITL in Porur, Chennai and request a quotation for endurance testing.'],
+  home: ['ABLE International Testing Laboratory | Endurance Testing, Chennai', 'Endurance testing laboratory in Porur, Chennai. Cyclic, mechanical and robotic-assisted testing of door and window hardware.'],
+  about: ['About | ABLE International Testing Laboratory', 'Learn about ABLE International Testing Laboratory, its mission, values and parent company Able Heat Engineering India Pvt. Ltd.'],
+  services: ['Testing Services | ABLE International Testing Laboratory', 'Cyclic endurance, mechanical durability, operational performance, robotic-assisted testing and performance evaluation.'],
+  standards: ['Testing Standards | ABLE International Testing Laboratory', 'Search the standards ABLE International Testing Laboratory tests to, including BS EN 13126, BS EN 1191, ISO 9379 and AS/NZS 4420.1.'],
+  industries: ['Industries and Applications | ABLE International Testing Laboratory', 'Endurance testing for window and door hardware, hinges, handles, locking systems and stays.'],
+  faq: ['FAQ | ABLE International Testing Laboratory', 'Answers about endurance testing, robotic-assisted testing, standards, sample submission and testing duration.'],
+  contact: ['Contact and Enquiry | ABLE International Testing Laboratory', 'Contact ABLE International Testing Laboratory in Porur, Chennai and request a quotation for endurance testing.'],
 };
 
 /* ---------- small helpers ---------- */
@@ -35,7 +122,7 @@ function useReveal(ref) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (!ref.current || !('IntersectionObserver' in window)) { setShown(true); return; }
-    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setShown(true); io.disconnect(); } }, { threshold: 0.15 });
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setShown(true); io.disconnect(); } }, { threshold: 0.1 });
     io.observe(ref.current);
     return () => io.disconnect();
   }, [ref]);
@@ -73,25 +160,35 @@ const SERVICE_ICON = { cyclic: 'cycle', mechanical: 'gear', operational: 'gauge'
 /* ---------- layout ---------- */
 function Header({ route }) {
   const [open, setOpen] = useState(false);
+  const [markError, setMarkError] = useState(false);
   useEffect(() => setOpen(false), [route]);
   return (
     <header className="site-header">
       <div className="wrap bar">
-        <Link to="home" className="brand" aria-label="Able ITL home">
-          <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
-            <rect width="32" height="32" rx="7" fill="#101820" />
-            <path d="M9 23V9h6a5 5 0 0 1 0 10h-6" fill="none" stroke="#E0A63A" strokeWidth="3" />
-          </svg>
-          <span><strong>Able ITL</strong><small>International Testing Laboratory</small></span>
+        <Link to="home" className="brand" aria-label="ABLE International Testing Laboratory home">
+          {!markError && (
+            <img
+              src="/assets/aistudio/able-mark.png"
+              alt=""
+              className="brand-mark"
+              referrerPolicy="no-referrer"
+              onError={() => setMarkError(true)}
+            />
+          )}
+          <span className="brand-name">{COMPANY.name}</span>
         </Link>
+
         <button className="menu-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Toggle menu">
           <Icon name={open ? 'close' : 'menu'} />
         </button>
+
         <nav className={`nav ${open ? 'open' : ''}`} aria-label="Main">
           {NAV.filter((n) => n.id !== 'contact').map((n) => (
             <Link key={n.id} to={n.id} className={route === n.id ? 'active' : ''} aria-current={route === n.id ? 'page' : undefined}>{n.label}</Link>
           ))}
-          <Link to="contact" className="btn btn-amber nav-cta">Request a quotation</Link>
+          <div className="nav-cta-wrap">
+            <Link to="contact" className="btn btn-navy nav-cta">Request a quotation</Link>
+          </div>
         </nav>
       </div>
     </header>
@@ -104,7 +201,7 @@ function Footer() {
       <div className="wrap foot-grid">
         <div>
           <strong className="foot-title">{COMPANY.name}</strong>
-          <p>Proving performance, cycle after cycle.</p>
+          <p>{COMPANY.tagline} — {COMPANY.parent}</p>
         </div>
         <div>
           <strong>Explore</strong>
@@ -119,7 +216,10 @@ function Footer() {
           </ul>
         </div>
       </div>
-      <div className="wrap legal">© {new Date().getFullYear()} {COMPANY.name}. All rights reserved.</div>
+      <div className="wrap legal">
+        <span>© {new Date().getFullYear()} {COMPANY.name}. All rights reserved.</span>
+        <span>{COMPANY.parent}</span>
+      </div>
     </footer>
   );
 }
@@ -143,7 +243,7 @@ function CTA() {
           <h2>Ready to test your hardware?</h2>
           <p>Tell us your product and the standard you need. We will reply with a quotation.</p>
         </div>
-        <Link to="contact" className="btn btn-amber">Request a quotation</Link>
+        <Link to="contact" className="btn btn-primary">Request a quotation</Link>
       </div>
     </section>
   );
@@ -161,17 +261,18 @@ function HingeRig() {
       <svg viewBox="0 0 360 300" className="rig-svg">
         <defs>
           <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="6" stroke="#5B6B7A" strokeWidth="1.5" />
+            <line x1="0" y1="0" x2="0" y2="6" stroke="#4D78B8" strokeWidth="1.5" />
           </pattern>
         </defs>
-        <rect x="40" y="40" width="22" height="220" fill="url(#hatch)" opacity=".8" />
-        <line x1="62" y1="40" x2="62" y2="260" stroke="#9FB0BF" strokeWidth="2" />
-        <path d="M62 190 A 190 190 0 0 1 252 190" fill="none" stroke="#E0A63A" strokeWidth="1.5" strokeDasharray="4 6" opacity=".7" />
+        <rect x="40" y="40" width="22" height="220" fill="url(#hatch)" opacity=".85" />
+        <line x1="62" y1="40" x2="62" y2="260" stroke="#7EA8E0" strokeWidth="2" />
+        <path d="M62 190 A 190 190 0 0 1 252 190" fill="none" stroke="#04A0F7" strokeWidth="1.7" strokeDasharray="4 6" opacity=".8" />
         <g className="leaf">
-          <rect x="62" y="184" width="190" height="12" rx="2" fill="#E8EDF1" />
-          <rect x="236" y="178" width="8" height="24" rx="3" fill="#E0A63A" />
+          <rect x="62" y="184" width="190" height="12" rx="2" fill="#F3F7FC" />
+          <rect x="236" y="178" width="8" height="24" rx="3" fill="#04A0F7" />
         </g>
-        <circle cx="62" cy="190" r="9" fill="#101820" stroke="#E0A63A" strokeWidth="3" />
+        <circle cx="62" cy="190" r="10" fill="#031742" stroke="#14D6F9" strokeWidth="3" />
+        <circle cx="62" cy="190" r="4" fill="#DD171A" />
       </svg>
       <div className="counter">
         <span className="counter-label">Cycles completed on this rig</span>
@@ -188,15 +289,15 @@ function Home() {
       <section className="hero">
         <div className="wrap hero-grid">
           <div>
+            <p className="hero-kicker">{COMPANY.name} · {COMPANY.tagline}</p>
             <h1>Proving Performance, Cycle After Cycle.</h1>
             <p className="lead light">
-              Able International Testing Laboratory runs endurance tests on door and window hardware, so you know your product still works after the last cycle, not just the first.
+              {COMPANY.name} runs endurance tests on door and window hardware, so you know your product still works after the last cycle, not just the first.
             </p>
             <div className="btn-row">
-              <Link to="contact" className="btn btn-amber">Request a quotation</Link>
+              <Link to="contact" className="btn btn-primary">Request a quotation</Link>
               <Link to="services" className="btn btn-ghost">See testing services</Link>
             </div>
-            <p className="hero-note">Porur, Chennai · Tests to BS EN, ISO, AS/NZS and EN standards</p>
           </div>
           <HingeRig />
         </div>
@@ -208,9 +309,9 @@ function Home() {
             <h2>Key capabilities</h2>
             <p className="lead">Five ways we put your product through its paces.</p>
           </Reveal>
-          <div className="cap-grid">
+          <div className="cap-grid bento">
             {SERVICES.map((s) => (
-              <Reveal key={s.id}>
+              <Reveal key={s.id} className="cap-wrap">
                 <Link to="services" className="cap">
                   <Icon name={SERVICE_ICON[s.id]} />
                   <h3>{s.title}</h3>
@@ -225,7 +326,7 @@ function Home() {
       <section className="section alt">
         <div className="wrap split">
           <Reveal>
-            <h2>Why choose Able ITL</h2>
+            <h2>Why choose {COMPANY.short}</h2>
             <p className="lead">A laboratory that does one thing, endurance, and does it properly.</p>
           </Reveal>
           <Reveal>
@@ -241,12 +342,20 @@ function Home() {
 
       <section className="section">
         <div className="wrap">
-          <Reveal><h2>Industries we serve</h2></Reveal>
           <Reveal>
-            <div className="chips">
-              {INDUSTRIES.slice(0, 6).map((i) => <span key={i.title} className="chip">{i.title}</span>)}
-              <Link to="industries" className="chip chip-link">All industries</Link>
+            <h2>Industries we serve</h2>
+            <p className="lead">Hardware manufacturers, exporters and quality teams across building hardware.</p>
+          </Reveal>
+          <Reveal>
+            <div className="ind-list">
+              {INDUSTRIES.slice(0, 6).map((i) => (
+                <div key={i.title} className="ind-item">
+                  <h3>{i.title}</h3>
+                  <p>{i.text}</p>
+                </div>
+              ))}
             </div>
+            <Link to="industries" className="text-link">View all industries and applications</Link>
           </Reveal>
         </div>
       </section>
@@ -269,14 +378,15 @@ function Home() {
 }
 
 function About() {
+  const [logoError, setLogoError] = useState(false);
   return (
     <>
-      <PageHead title="About Able ITL" lead="An endurance testing laboratory in Porur, Chennai, built around one question: will it still work after the last cycle?" />
+      <PageHead title={`About ${COMPANY.name}`} lead="An endurance testing laboratory in Porur, Chennai, built around one question: will it still work after the last cycle?" />
       <section className="section">
         <div className="wrap split">
           <Reveal>
             <h2>Our story</h2>
-            <p>Able International Testing Laboratory was set up to give manufacturers, designers and exporters independent evidence of how their hardware performs over time. We test products by repeating real use thousands of times, and report what we see.</p>
+            <p>{COMPANY.name} was set up to give manufacturers, designers and exporters independent evidence of how their hardware performs over time. We test products by repeating real use thousands of times, and report what we see.</p>
             <p>Our laboratory is in Porur, Chennai, and our work is concentrated on door and window hardware.</p>
           </Reveal>
           <Reveal>
@@ -300,24 +410,26 @@ function About() {
         </div>
       </section>
       <section className="section">
-        <div className="wrap split">
+        <div className="wrap">
           <Reveal>
-            <h2>Founder</h2>
-            <div className="person">
-              <div className="avatar" aria-hidden="true">RP</div>
-              <div>
-                <h3>{COMPANY.founder}</h3>
-                <p>Founder, Able International Testing Laboratory.</p>
+            <h2>Laboratory identity</h2>
+            <div className="brand-showcase">
+              {!logoError ? (
+                <img
+                  src="/assets/aistudio/able-logo-full.png"
+                  alt={`${COMPANY.name} — ${COMPANY.tagline}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                />
+              ) : (
+                <h3>{COMPANY.name}</h3>
+              )}
+              <div className="brand-meta">
+                <span>{COMPANY.address}</span>
+                <span aria-hidden="true">·</span>
+                <span>{COMPANY.tagline}</span>
               </div>
             </div>
-            {/* TODO(confirm): founder qualifications, experience and biography */}
-          </Reveal>
-          <Reveal>
-            <h2>Laboratory facility</h2>
-            <div className="photo-slot" role="img" aria-label="Placeholder for laboratory photograph">
-              <span>Laboratory photograph</span>
-            </div>
-            {/* TODO(confirm): facility details, equipment list and photographs */}
           </Reveal>
         </div>
       </section>
@@ -325,9 +437,8 @@ function About() {
         <div className="wrap">
           <Reveal>
             <div className="sister">
-              <h2>Our sister company: Able Heat Engineering</h2>
-              <p>Able ITL works alongside its sister company, Able Heat Engineering. Contact us to learn how the two companies are related.</p>
-              {/* TODO(confirm): description and relationship of Able Heat Engineering */}
+              <h2>{COMPANY.parent}</h2>
+              <p>{COMPANY.name} operates as a unit of Able Heat Engineering India Pvt. Ltd. Contact us to learn more about our laboratory facilities and engineering group.</p>
             </div>
           </Reveal>
         </div>
@@ -432,22 +543,118 @@ function Faq() {
   );
 }
 
+/* ---------- 7. Contact & Enquiry Database Process ---------- */
 const EMPTY = { name: '', company: '', email: '', phone: '', product: '', standard: '', message: '', website: '' };
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function Field({ id, label, req, error, children }) {
+  return (
+    <div className={`field ${error ? 'bad' : ''}`}>
+      <label htmlFor={id}>{label}{req && <span aria-hidden="true"> *</span>}</label>
+      {children}
+      {error && <p className="err" id={`${id}-err`}>{error}</p>}
+    </div>
+  );
+}
+
+function buildEnquiryPayload(form) {
+  const { limits } = ENQUIRY_SCHEMA;
+  const payload = {
+    name: form.name.trim().slice(0, limits.nameMax),
+    email: form.email.trim().slice(0, limits.emailMax),
+    product: form.product.trim().slice(0, limits.productMax),
+    message: form.message.trim().slice(0, limits.messageMax),
+    status: 'new',
+    createdAt: serverTimestamp(),
+  };
+  const company = form.company.trim().slice(0, limits.companyMax);
+  const phone = form.phone.trim().slice(0, limits.phoneMax);
+  const standard = form.standard.trim().slice(0, limits.standardMax);
+  if (company) payload.company = company;
+  if (phone) payload.phone = phone;
+  if (standard) payload.standard = standard;
+  return payload;
+}
+
+function formatEnquiryDate(ts) {
+  if (!ts) return 'Just now';
+  const date = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts);
+  return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
 
 function Contact() {
   const [f, setF] = useState(EMPTY);
   const [err, setErr] = useState({});
   const [status, setStatus] = useState('idle'); // idle | sending | ok | fail
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  // Admin retrieval state for viewing stored enquiry details
+  const [user, setUser] = useState(() => auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [enquiries, setEnquiries] = useState([]);
+  const [loadingEnquiries, setLoadingEnquiries] = useState(false);
+  const [recordsError, setRecordsError] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const isVerifiedAdmin = Boolean(user && user.email === ADMIN_EMAIL && user.emailVerified);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !isVerifiedAdmin) {
+      setEnquiries([]);
+      setLoadingEnquiries(false);
+      return;
+    }
+    setLoadingEnquiries(true);
+    setRecordsError('');
+    const q = query(
+      collection(db, ENQUIRIES_COLLECTION),
+      where('status', 'in', ENQUIRY_SCHEMA.statuses)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const items = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setEnquiries(items);
+        setLoadingEnquiries(false);
+      },
+      (error) => {
+        setLoadingEnquiries(false);
+        setRecordsError('Unable to load enquiry records.');
+        handleFirestoreError(error, OperationType.LIST, ENQUIRIES_COLLECTION);
+      }
+    );
+    return () => unsub();
+  }, [authReady, isVerifiedAdmin]);
+
+  const set = (k) => (e) => {
+    const val = e.target.value;
+    setF((prev) => ({ ...prev, [k]: val }));
+    setErr((prev) => (prev[k] ? { ...prev, [k]: '' } : prev));
+  };
 
   const validate = () => {
     const e = {};
+    const { limits, emailPattern } = ENQUIRY_SCHEMA;
     if (!f.name.trim()) e.name = 'Enter your name.';
+    else if (f.name.trim().length > limits.nameMax) e.name = `Name must be ${limits.nameMax} characters or fewer.`;
+
     if (!f.email.trim()) e.email = 'Enter your email address.';
-    else if (!EMAIL_RE.test(f.email.trim())) e.email = 'Enter a valid email address, like name@company.com.';
+    else if (!emailPattern.test(f.email.trim())) e.email = 'Enter a valid email address, like name@company.com.';
+
     if (!f.product.trim()) e.product = 'Enter the product type you want tested.';
+    else if (f.product.trim().length > limits.productMax) e.product = `Product type must be ${limits.productMax} characters or fewer.`;
+
     if (!f.message.trim()) e.message = 'Tell us a little about what you need.';
+    else if (f.message.trim().length > limits.messageMax) e.message = `Message must be ${limits.messageMax} characters or fewer.`;
     return e;
   };
 
@@ -460,13 +667,15 @@ function Contact() {
     setStatus('sending');
     const endpoint = import.meta.env.VITE_ENQUIRY_ENDPOINT;
     try {
+      const payload = buildEnquiryPayload(f);
+      try {
+        await addDoc(collection(db, ENQUIRIES_COLLECTION), payload);
+      } catch (dbErr) {
+        handleFirestoreError(dbErr, OperationType.CREATE, ENQUIRIES_COLLECTION);
+      }
       if (endpoint) {
-        const { website, ...payload } = f;
-        const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        if (!res.ok) throw new Error('Request failed');
-      } else {
-        const body = `Name: ${f.name}\nCompany: ${f.company}\nEmail: ${f.email}\nPhone: ${f.phone}\nProduct type: ${f.product}\nStandard required: ${f.standard}\n\n${f.message}`;
-        window.location.href = `mailto:${COMPANY.email}?subject=${encodeURIComponent('Enquiry from ' + f.name)}&body=${encodeURIComponent(body)}`;
+        const { website, ...httpPayload } = f;
+        await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(httpPayload) });
       }
       setStatus('ok');
       setF(EMPTY);
@@ -475,13 +684,44 @@ function Contact() {
     }
   };
 
-  const Field = ({ id, label, req, children }) => (
-    <div className={`field ${err[id] ? 'bad' : ''}`}>
-      <label htmlFor={id}>{label}{req && <span aria-hidden="true"> *</span>}</label>
-      {children}
-      {err[id] && <p className="err" id={`${id}-err`}>{err[id]}</p>}
-    </div>
+  const handleSignIn = async () => {
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch {
+      setAuthError('Sign-in was cancelled or blocked. Please allow popups and try again.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError('');
+    await signOut(auth);
+  };
+
+  const handleStatusChange = async (id, nextStatus) => {
+    if (!ENQUIRY_SCHEMA.statuses.includes(nextStatus)) return;
+    try {
+      await updateDoc(doc(db, ENQUIRIES_COLLECTION, id), { status: nextStatus });
+    } catch (error) {
+      setRecordsError('Could not update enquiry status.');
+      handleFirestoreError(error, OperationType.UPDATE, `${ENQUIRIES_COLLECTION}/${id}`);
+    }
+  };
+
+  const handleDeleteEnquiry = async (id) => {
+    try {
+      await deleteDoc(doc(db, ENQUIRIES_COLLECTION, id));
+    } catch (error) {
+      setRecordsError('Could not delete enquiry record.');
+      handleFirestoreError(error, OperationType.DELETE, `${ENQUIRIES_COLLECTION}/${id}`);
+    }
+  };
+
+  const filteredEnquiries = useMemo(
+    () => (statusFilter === 'all' ? enquiries : enquiries.filter((item) => item.status === statusFilter)),
+    [enquiries, statusFilter]
   );
+
   const common = (id) => ({ id, value: f[id], onChange: set(id), 'aria-invalid': !!err[id], 'aria-describedby': err[id] ? `${id}-err` : undefined });
 
   return (
@@ -490,29 +730,28 @@ function Contact() {
       <section className="section">
         <div className="wrap contact-grid">
           <div className="contact-info">
-            <h2>Able International Testing Laboratory</h2>
+            <h2>{COMPANY.name}</h2>
             <ul className="info">
               <li><Icon name="pin" /><span>{COMPANY.address}</span></li>
               <li><Icon name="mail" /><a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a></li>
               <li><Icon name="doc" /><span>{COMPANY.web}</span></li>
             </ul>
-            {/* TODO(confirm): official contact phone number */}
           </div>
 
           <form className="form" onSubmit={submit} noValidate>
-            {status === 'ok' && <div className="notice ok" role="status">Thank you. Your enquiry has been sent and we will reply by email.</div>}
-            {status === 'fail' && <div className="notice fail" role="alert">Your enquiry could not be sent. Try again, or email us at {COMPANY.email}.</div>}
+            {status === 'ok' && <div className="notice ok" role="status">Thank you. Your enquiry has been saved and we will reply by email.</div>}
+            {status === 'fail' && <div className="notice fail" role="alert">Your enquiry could not be saved. Try again, or email us at {COMPANY.email}.</div>}
             <div className="row">
-              <Field id="name" label="Name" req><input type="text" autoComplete="name" {...common('name')} /></Field>
-              <Field id="company" label="Company"><input type="text" autoComplete="organization" {...common('company')} /></Field>
+              <Field id="name" label="Name" req error={err.name}><input type="text" autoComplete="name" maxLength={ENQUIRY_SCHEMA.limits.nameMax} {...common('name')} /></Field>
+              <Field id="company" label="Company" error={err.company}><input type="text" autoComplete="organization" maxLength={ENQUIRY_SCHEMA.limits.companyMax} {...common('company')} /></Field>
             </div>
             <div className="row">
-              <Field id="email" label="Email" req><input type="email" autoComplete="email" {...common('email')} /></Field>
-              <Field id="phone" label="Phone"><input type="tel" autoComplete="tel" {...common('phone')} /></Field>
+              <Field id="email" label="Email" req error={err.email}><input type="email" autoComplete="email" maxLength={ENQUIRY_SCHEMA.limits.emailMax} {...common('email')} /></Field>
+              <Field id="phone" label="Phone" error={err.phone}><input type="tel" autoComplete="tel" maxLength={ENQUIRY_SCHEMA.limits.phoneMax} {...common('phone')} /></Field>
             </div>
             <div className="row">
-              <Field id="product" label="Product type" req><input type="text" placeholder="For example, concealed hinge" {...common('product')} /></Field>
-              <Field id="standard" label="Standard required">
+              <Field id="product" label="Product type" req error={err.product}><input type="text" placeholder="For example, concealed hinge" maxLength={ENQUIRY_SCHEMA.limits.productMax} {...common('product')} /></Field>
+              <Field id="standard" label="Standard required" error={err.standard}>
                 <select {...common('standard')}>
                   <option value="">Not sure yet</option>
                   {STANDARDS.map((s) => <option key={s.code} value={s.code}>{s.code}</option>)}
@@ -520,10 +759,114 @@ function Contact() {
                 </select>
               </Field>
             </div>
-            <Field id="message" label="Message" req><textarea rows="5" {...common('message')} /></Field>
+            <Field id="message" label="Message" req error={err.message}><textarea rows="5" maxLength={ENQUIRY_SCHEMA.limits.messageMax} {...common('message')} /></Field>
             <div className="hp" aria-hidden="true"><label>Website<input tabIndex="-1" autoComplete="off" value={f.website} onChange={set('website')} /></label></div>
-            <button className="btn btn-amber" type="submit" disabled={status === 'sending'}>{status === 'sending' ? 'Sending…' : 'Send enquiry'}</button>
+            <button className="btn btn-navy" type="submit" disabled={status === 'sending'}>{status === 'sending' ? 'Saving…' : 'Send enquiry'}</button>
           </form>
+        </div>
+      </section>
+
+      <section className="section alt" aria-labelledby="enquiry-records-heading">
+        <div className="wrap">
+          <div className="records-head">
+            <div>
+              <h2 id="enquiry-records-heading">Submitted enquiry details</h2>
+              <p className="lead">Laboratory administrator access to review and manage incoming customer enquiries.</p>
+            </div>
+            <div className="records-auth">
+              {!user ? (
+                <button type="button" className="btn btn-navy" onClick={handleSignIn}>Sign in with Google</button>
+              ) : (
+                <div className="records-user">
+                  <span>{user.email}</span>
+                  <button type="button" className="btn btn-outline" onClick={handleSignOut}>Sign out</button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {authError && <div className="notice fail" role="alert">{authError}</div>}
+          {recordsError && <div className="notice fail" role="alert">{recordsError}</div>}
+
+          {user && !isVerifiedAdmin && (
+            <div className="notice fail" role="alert">
+              Signed in as {user.email}. Only the authorized laboratory administrator ({ADMIN_EMAIL}) can view stored enquiry details.
+            </div>
+          )}
+
+          {isVerifiedAdmin && (
+            <>
+              <div className="records-toolbar">
+                <div className="filter-tabs" role="group" aria-label="Filter enquiries by status">
+                  {['all', ...ENQUIRY_SCHEMA.statuses].map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={`filter-tab ${statusFilter === s ? 'active' : ''}`}
+                      onClick={() => setStatusFilter(s)}
+                    >
+                      {s === 'all' ? 'All' : s.charAt(0).toUpperCase() + s.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                <p className="count records-count" role="status">
+                  {loadingEnquiries ? 'Loading enquiries…' : `${filteredEnquiries.length} of ${enquiries.length} enquiries`}
+                </p>
+              </div>
+
+              {!loadingEnquiries && filteredEnquiries.length === 0 ? (
+                <p className="empty">No enquiry records found{statusFilter !== 'all' ? ` with status "${statusFilter}"` : ''}.</p>
+              ) : (
+                <div className="enquiry-list">
+                  {filteredEnquiries.map((item) => (
+                    <article key={item.id} className="enquiry-card">
+                      <div className="enquiry-top">
+                        <div>
+                          <h3>{item.name}{item.company ? ` — ${item.company}` : ''}</h3>
+                          <p className="enquiry-meta">
+                            <a href={`mailto:${item.email}`} className="text-link">{item.email}</a>
+                            {item.phone && (
+                              <>
+                                <span aria-hidden="true"> · </span>
+                                <span>{item.phone}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true"> · </span>
+                            <span className="enquiry-date">{formatEnquiryDate(item.createdAt)}</span>
+                          </p>
+                        </div>
+                        <div className="enquiry-actions">
+                          <label className="sr" htmlFor={`status-${item.id}`}>Status for {item.name}</label>
+                          <select
+                            id={`status-${item.id}`}
+                            value={item.status}
+                            onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                          >
+                            {ENQUIRY_SCHEMA.statuses.map((st) => (
+                              <option key={st} value={st}>{st.charAt(0).toUpperCase() + st.slice(1)}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn-delete"
+                            onClick={() => handleDeleteEnquiry(item.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      <p className="enquiry-spec">
+                        <strong>Product:</strong> {item.product}
+                        <span aria-hidden="true"> · </span>
+                        <strong>Standard:</strong> {item.standard || 'Not sure yet'}
+                      </p>
+                      <p className="enquiry-msg">{item.message}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </section>
     </>
@@ -542,11 +885,11 @@ export default function App() {
     m.content = META[route][1];
   }, [route]);
   return (
-    <>
+    <ErrorBoundary>
       <a href="#main" className="skip" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <Header route={route} />
       <main id="main" tabIndex="-1"><View /></main>
       <Footer />
-    </>
+    </ErrorBoundary>
   );
 }

@@ -1,0 +1,20 @@
+{
+  "name": "able-heat-pvt",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "workspaces": [
+    "able-itl"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=able-itl-website",
+    "build": "npm run build --workspace=able-itl-website",
+    "preview": "npm run preview --workspace=able-itl-website",
+    "lint": "node --check able-itl/vite.config.js && node --check able-itl/src/data.js"
+  },
+  "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.16.0",
+    "firebase": "^13.4.0"
+  }
+}
