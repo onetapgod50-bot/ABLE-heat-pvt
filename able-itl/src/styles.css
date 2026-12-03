@@ -225,7 +225,7 @@ main:focus { outline: none; }
   position: relative;
   z-index: 1;
 }
-.hero h1 { color: var(--white); max-width: 15ch; }
+.hero h1 { color: var(--white); max-width: 22ch; font-size: clamp(2.1rem, 3.8vw, 3.35rem); }
 .hero-kicker {
   color: var(--cyan-bright);
   font: 600 .9rem var(--body);

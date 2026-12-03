@@ -11,7 +11,7 @@ export const COMPANY = {
 
 export const NAV = [
   { id: 'home', label: 'Home' },
-  { id: 'about', label: 'About' },
+  { id: 'about', label: 'About Us' },
   { id: 'services', label: 'Services' },
   { id: 'standards', label: 'Standards' },
   { id: 'industries', label: 'Industries' },

@@ -289,8 +289,10 @@ function Home() {
       <section className="hero">
         <div className="wrap hero-grid">
           <div>
-            <p className="hero-kicker">{COMPANY.name} · {COMPANY.tagline}</p>
-            <h1>Proving Performance, Cycle After Cycle.</h1>
+            <h1>
+              Welcome To,<br />
+              ABLE International Testing Laboratory
+            </h1>
             <p className="lead light">
               {COMPANY.name} runs endurance tests on door and window hardware, so you know your product still works after the last cycle, not just the first.
             </p>
